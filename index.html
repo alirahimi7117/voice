@@ -39,6 +39,7 @@
       width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155;
       background: #0f172a; color: var(--text); font-size: 0.95rem;
     }
+    select:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn {
       width: 100%; padding: 12px; border: none; border-radius: 10px;
       font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 6px;
@@ -89,6 +90,16 @@
 
     <!-- پنل فرستنده -->
     <div id="senderPanel">
+      <div class="field">
+        <label for="qualitySelect">کیفیت صدا (نرخ نمونه‌برداری)</label>
+        <select id="qualitySelect">
+          <option value="8000">اقتصادی - 8000Hz (۱۶ کیلوبایت / اینترنت ضعیف)</option>
+          <option value="16000" selected>متعادل - 16000Hz (۳۲ کیلوبایت / پیشنهادی)</option>
+          <option value="24000">بالا - 24000Hz (۴۸ کیلوبایت / شفاف)</option>
+          <option value="32000">عالی - 32000Hz (۶۴ کیلوبایت / اینترنت قوی)</option>
+        </select>
+      </div>
+
       <button id="btnStartSend" class="btn btn-primary" onclick="startSender()">شروع ضبط و ارسال</button>
       <button id="btnStopSend" class="btn btn-danger hidden" onclick="stopSender()">توقف ارسال</button>
 
@@ -113,6 +124,7 @@
 
       <div class="stats">
         <div class="stat-row"><span>وضعیت:</span> <span id="rStatus" class="badge b-warn">متوقف</span></div>
+        <div class="stat-row"><span>کیفیت دریافتی:</span> <span id="rQuality">-</span></div>
         <div class="stat-row"><span>موجودی بافر فعلی:</span> <span id="rBuffer">0 ثانیه</span></div>
         <div class="stat-row"><span>تکه در حال پخش:</span> <span id="rPlaying">-</span></div>
         <div class="stat-row"><span>آخرین تکه دانلودشده:</span> <span id="rFetched">-</span></div>
@@ -131,9 +143,10 @@ const S3_ACCESS_KEY = '32f6894b-e411-4658-a91f-4598f8cfa677';
 const S3_SECRET_KEY = 'e3d0db365d9b6b098ec550da15fdb8623e910d3d9f584183b1148ccc2b010b02';
 const S3_REGION = 'us-east-1';
 
-const TARGET_SR = 8000;
 const CHUNK_SEC = 2.0;
-const CHUNK_SAMPLES = TARGET_SR * CHUNK_SEC; // 16000 بایت در هر تکه
+let sSampleRate = 16000;
+let sChunkSamples = sSampleRate * CHUNK_SEC;
+let rSampleRate = 16000;
 
 function getEndpoint() {
   return document.getElementById('endpointSelect').value;
@@ -266,8 +279,8 @@ function encodeMuLawSample(floatVal) {
   return (~(sign | (exp << 4) | mant)) & 0xFF;
 }
 
-function downsampleAndEncode(float32Input, inputRate) {
-  const ratio = inputRate / TARGET_SR;
+function downsampleAndEncode(float32Input, inputRate, targetRate) {
+  const ratio = inputRate / targetRate;
   const outLen = Math.floor(float32Input.length / ratio);
   const out = new Uint8Array(outLen);
   for (let i = 0; i < outLen; i++) {
@@ -314,7 +327,9 @@ let sAudioCtx = null;
 let sStream = null;
 let sProcessor = null;
 let sSeq = 0;
+let sRoom = '';
 let sSessionId = '';
+let sUploadedSeqs = [];
 let sAccBuffer = [];
 let sAccLength = 0;
 let sUploadQueue = [];
@@ -324,19 +339,25 @@ async function startSender() {
   const room = document.getElementById('roomId').value.trim();
   if (!room) return alert('کد اتاق را وارد کنید.');
 
+  sSampleRate = Number(document.getElementById('qualitySelect').value) || 16000;
+  sChunkSamples = sSampleRate * CHUNK_SEC;
+  document.getElementById('qualitySelect').disabled = true;
+
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     sAudioCtx = new AudioCtx();
     await sAudioCtx.resume();
 
     setBadge('sStatus', 'در حال اتصال به آروان...', 'b-warn');
+    sRoom = room;
     sSessionId = Date.now().toString();
+    sUploadedSeqs = [];
 
     const initMeta = JSON.stringify({
       sessionId: sSessionId,
       latestSeq: -1,
       updatedAt: Date.now(),
-      sampleRate: TARGET_SR,
+      sampleRate: sSampleRate,
       chunkSec: CHUNK_SEC
     });
     const initRes = await s3Request('PUT', `rooms/${encodeURIComponent(room)}/meta.json`, initMeta, 'application/json', 20000);
@@ -366,19 +387,19 @@ async function startSender() {
       }
       document.getElementById('micMeter').style.width = Math.min(100, peak * 180) + '%';
 
-      const encoded = downsampleAndEncode(input, sAudioCtx.sampleRate);
+      const encoded = downsampleAndEncode(input, sAudioCtx.sampleRate, sSampleRate);
       sAccBuffer.push(encoded);
       sAccLength += encoded.length;
 
-      if (sAccLength >= CHUNK_SAMPLES) {
+      if (sAccLength >= sChunkSamples) {
         const merged = new Uint8Array(sAccLength);
         let offset = 0;
         for (const part of sAccBuffer) {
           merged.set(part, offset);
           offset += part.length;
         }
-        const chunkData = merged.slice(0, CHUNK_SAMPLES);
-        const leftover = merged.slice(CHUNK_SAMPLES);
+        const chunkData = merged.slice(0, sChunkSamples);
+        const leftover = merged.slice(sChunkSamples);
         sAccBuffer = leftover.length ? [leftover] : [];
         sAccLength = leftover.length;
 
@@ -395,9 +416,10 @@ async function startSender() {
     await requestWakeLock();
     document.getElementById('btnStartSend').classList.add('hidden');
     document.getElementById('btnStopSend').classList.remove('hidden');
-    setBadge('sStatus', 'متصل به آروان - در حال ارسال', 'b-ok');
+    setBadge('sStatus', `متصل به آروان (${sSampleRate}Hz)`, 'b-ok');
   } catch (err) {
     if (sAudioCtx) { sAudioCtx.close(); sAudioCtx = null; }
+    document.getElementById('qualitySelect').disabled = false;
     const msg = err.name === 'AbortError' ? 'زمان اتصال تمام شد (Timeout)' : err.message;
     setBadge('sStatus', 'خطا: ' + msg, 'b-err');
     alert('خطا در شروع فرستنده: ' + msg);
@@ -413,45 +435,73 @@ async function processUploadQueue(room) {
   if (sUploading) return;
   sUploading = true;
 
-  while (sUploadQueue.length > 0 && (sRunning || sUploadQueue.length > 0)) {
+  while (sUploadQueue.length > 0 && sRunning) {
     const item = sUploadQueue[0];
     try {
       const chunkKey = `rooms/${encodeURIComponent(room)}/${sSessionId}/${item.seq}.bin`;
       const res = await s3Request('PUT', chunkKey, item.data, 'application/octet-stream', 20000);
       if (!res.ok) throw new Error('HTTP ' + res.status);
 
+      sUploadedSeqs.push(item.seq);
+
       const meta = JSON.stringify({
         sessionId: sSessionId,
         latestSeq: item.seq,
         updatedAt: Date.now(),
-        sampleRate: TARGET_SR,
+        sampleRate: sSampleRate,
         chunkSec: CHUNK_SEC
       });
       await s3Request('PUT', `rooms/${encodeURIComponent(room)}/meta.json`, meta, 'application/json', 10000);
 
       sUploadQueue.shift();
       updateSenderQueueUI();
-      if (sRunning) setBadge('sStatus', 'متصل به آروان - در حال ارسال', 'b-ok');
+      if (sRunning) setBadge('sStatus', `متصل به آروان (${sSampleRate}Hz)`, 'b-ok');
     } catch (e) {
       const errMsg = e.name === 'AbortError' ? 'زمان ارسال تمام شد (Timeout)' : e.message;
       setBadge('sStatus', 'خطا: ' + errMsg, 'b-err');
       await new Promise(r => setTimeout(r, 1500));
-      if (!sRunning && sUploadQueue.length > 150) break;
     }
   }
   sUploading = false;
 }
 
-function stopSender() {
+async function stopSender() {
   sRunning = false;
+  sUploadQueue = []; // لغو ارسال تکه‌های باقی‌مانده در صف
+  updateSenderQueueUI();
+
   if (sProcessor) { sProcessor.disconnect(); sProcessor = null; }
   if (sStream) { sStream.getTracks().forEach(t => t.stop()); sStream = null; }
   if (sAudioCtx) { sAudioCtx.close(); sAudioCtx = null; }
   releaseWakeLock();
+
+  document.getElementById('qualitySelect').disabled = false;
   document.getElementById('btnStartSend').classList.remove('hidden');
   document.getElementById('btnStopSend').classList.add('hidden');
   document.getElementById('micMeter').style.width = '0%';
-  setBadge('sStatus', 'متوقف شد', 'b-warn');
+
+  if (!sRoom || !sSessionId) {
+    setBadge('sStatus', 'متوقف شد', 'b-warn');
+    return;
+  }
+
+  setBadge('sStatus', 'در حال پاکسازی فایل‌های سرور...', 'b-warn');
+
+  const keysToDelete = [
+    `rooms/${encodeURIComponent(sRoom)}/meta.json`,
+    ...sUploadedSeqs.map(seq => `rooms/${encodeURIComponent(sRoom)}/${sSessionId}/${seq}.bin`)
+  ];
+  sUploadedSeqs = [];
+
+  const batchSize = 10;
+  for (let i = 0; i < keysToDelete.length; i += batchSize) {
+    const batch = keysToDelete.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(key => s3Request('DELETE', key, null, null, 10000).catch(() => {}))
+    );
+  }
+
+  setBadge('sStatus', 'متوقف شد و فایل‌ها از سرور پاک شدند', 'b-ok');
 }
 
 // ==========================================
@@ -507,6 +557,9 @@ async function startReceiver() {
   if (!rRunning) return;
 
   rSessionId = meta.sessionId;
+  rSampleRate = meta.sampleRate || 8000;
+  document.getElementById('rQuality').textContent = `${rSampleRate} Hz`;
+
   const delayChunks = Math.ceil(rTargetDelaySec / CHUNK_SEC);
   const startSeq = Math.max(0, meta.latestSeq - delayChunks + 1);
   rNextFetchSeq = startSeq;
@@ -540,6 +593,8 @@ async function fetchLoop(room) {
           const m = await mRes.json();
           if (m.sessionId !== rSessionId && m.latestSeq >= 0) {
             rSessionId = m.sessionId;
+            rSampleRate = m.sampleRate || 8000;
+            document.getElementById('rQuality').textContent = `${rSampleRate} Hz`;
             rBufferMap.clear();
             rIsPlaying = false;
             rNextFetchSeq = 0;
@@ -580,7 +635,7 @@ function playbackTick() {
     const rawMuLaw = rBufferMap.get(rNextPlaySeq);
     rBufferMap.delete(rNextPlaySeq);
 
-    const audioBuf = rAudioCtx.createBuffer(1, rawMuLaw.length, TARGET_SR);
+    const audioBuf = rAudioCtx.createBuffer(1, rawMuLaw.length, rSampleRate);
     const channelData = audioBuf.getChannelData(0);
     for (let i = 0; i < rawMuLaw.length; i++) {
       channelData[i] = MULAW_DECODE_TABLE[rawMuLaw[i]];
@@ -627,6 +682,7 @@ function stopReceiver() {
   document.getElementById('btnStartRecv').classList.remove('hidden');
   document.getElementById('btnStopRecv').classList.add('hidden');
   document.getElementById('bufMeter').style.width = '0%';
+  document.getElementById('rQuality').textContent = '-';
   setBadge('rStatus', 'متوقف شد', 'b-warn');
 }
 </script>
