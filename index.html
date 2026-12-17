@@ -332,7 +332,6 @@ async function startSender() {
     setBadge('sStatus', 'در حال اتصال به آروان...', 'b-warn');
     sSessionId = Date.now().toString();
 
-    // تست اولیه اتصال و ساخت فایل وضعیت اتاق
     const initMeta = JSON.stringify({
       sessionId: sSessionId,
       latestSeq: -1,
@@ -421,7 +420,6 @@ async function processUploadQueue(room) {
       const res = await s3Request('PUT', chunkKey, item.data, 'application/octet-stream', 20000);
       if (!res.ok) throw new Error('HTTP ' + res.status);
 
-      // به‌روزرسانی meta.json برای اطلاع گیرنده
       const meta = JSON.stringify({
         sessionId: sSessionId,
         latestSeq: item.seq,
@@ -462,6 +460,7 @@ function stopSender() {
 let rRunning = false;
 let rAudioCtx = null;
 let rBufferMap = new Map();
+let rRoom = '';
 let rSessionId = '';
 let rNextFetchSeq = 0;
 let rNextPlaySeq = 0;
@@ -474,6 +473,8 @@ async function startReceiver() {
   const room = document.getElementById('roomId').value.trim();
   rTargetDelaySec = Math.max(4, Number(document.getElementById('delaySec').value) || 20);
   if (!room) return alert('کد اتاق را وارد کنید.');
+
+  rRoom = room;
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
   rAudioCtx = new AudioCtx();
@@ -489,7 +490,6 @@ async function startReceiver() {
   document.getElementById('btnStopRecv').classList.remove('hidden');
   setBadge('rStatus', 'در حال اتصال به آروان...', 'b-warn');
 
-  // صبر تا فرستنده اولین تکه را آپلود کند
   let meta = null;
   while (rRunning) {
     try {
@@ -532,7 +532,6 @@ async function fetchLoop(room) {
         updateReceiverUI();
         continue;
       }
-      // اگر تکه جدید آماده نبود، هر چند بار چک کن که آیا فرستنده نشست جدیدی شروع کرده یا نه
       missCount++;
       if (missCount >= 6) {
         missCount = 0;
@@ -597,6 +596,10 @@ function playbackTick() {
     }
     src.start(rNextPlayTime);
     rNextPlayTime += audioBuf.duration;
+
+    // حذف تکه پخش‌شده از فضای ابری آروان در پس‌زمینه
+    const delKey = `rooms/${encodeURIComponent(rRoom)}/${rSessionId}/${rNextPlaySeq}.bin`;
+    s3Request('DELETE', delKey, null, null, 10000).catch(() => {});
 
     document.getElementById('rPlaying').textContent = rNextPlaySeq;
     rNextPlaySeq++;
