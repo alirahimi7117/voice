@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>پخش زنده صدا با تأخیر هوشمند (آروان)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #06b6d4;
+      --accent-hover: #0891b2;
+      --danger: #ef4444;
+      --success: #10b981;
+      --warn: #f59e0b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; font-family: Tahoma, Vazirmatn, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; justify-content: center; padding: 20px; min-height: 100vh;
+    }
+    .container {
+      width: 100%; max-width: 460px; background: var(--card);
+      border-radius: 16px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+      align-self: flex-start;
+    }
+    h1 { font-size: 1.2rem; margin: 0 0 16px; text-align: center; color: var(--accent); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+    .tab {
+      flex: 1; padding: 10px; border: 1px solid #334155; background: transparent;
+      color: var(--muted); border-radius: 10px; cursor: pointer; font-weight: bold;
+    }
+    .tab.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .field { margin-bottom: 14px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    input, select {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155;
+      background: #0f172a; color: var(--text); font-size: 0.95rem;
+    }
+    .btn {
+      width: 100%; padding: 12px; border: none; border-radius: 10px;
+      font-size: 1rem; font-weight: bold; cursor: pointer; margin-top: 6px;
+    }
+    .btn-primary { background: var(--accent); color: #0f172a; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-danger { background: var(--danger); color: white; }
+    .hidden { display: none; }
+    .stats {
+      margin-top: 18px; background: #0f172a; border-radius: 12px; padding: 14px;
+      font-size: 0.9rem; line-height: 1.9;
+    }
+    .stat-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #1e293b; padding: 4px 0; }
+    .stat-row:last-child { border-bottom: none; }
+    .badge { padding: 2px 8px; border-radius: 6px; font-size: 0.8rem; font-weight: bold; text-align: left; word-break: break-word; }
+    .b-ok { background: rgba(16,185,129,0.2); color: var(--success); }
+    .b-warn { background: rgba(245,158,11,0.2); color: var(--warn); }
+    .b-err { background: rgba(239,68,68,0.2); color: var(--danger); }
+    .meter-wrap {
+      height: 10px; background: #1e293b; border-radius: 99px; overflow: hidden; margin-top: 10px;
+    }
+    .meter-fill { height: 100%; width: 0%; background: var(--success); transition: width 0.1s linear; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>پخش زنده صدا (فضای ابری آروان)</h1>
+
+    <div class="tabs">
+      <button id="tabSender" class="tab active" onclick="switchMode('sender')">فرستنده (میکروفون)</button>
+      <button id="tabReceiver" class="tab" onclick="switchMode('receiver')">گیرنده (پخش)</button>
+    </div>
+
+    <div class="field">
+      <label for="endpointSelect">منطقه صندوقچه آروان (Endpoint)</label>
+      <select id="endpointSelect">
+        <option value="https://hot.ir-central1.arvanstorage.ir" selected>بامداد - استاندارد (hot.ir-central1.arvanstorage.ir)</option>
+        <option value="https://s3.ir-thr-ba1.arvanstorage.ir">بامداد - تهران (s3.ir-thr-ba1.arvanstorage.ir)</option>
+        <option value="https://s3.ir-thr-at1.arvanstorage.ir">سیمین - تهران (s3.ir-thr-at1.arvanstorage.ir)</option>
+        <option value="https://s3.ir-tbz-sh1.arvanstorage.ir">شهریار - تبریز (s3.ir-tbz-sh1.arvanstorage.ir)</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="roomId">کد اتاق مشترک (انگلیسی بدون فاصله)</label>
+      <input id="roomId" type="text" value="marasem1" placeholder="مثلاً marasem1" />
+    </div>
+
+    <!-- پنل فرستنده -->
+    <div id="senderPanel">
+      <button id="btnStartSend" class="btn btn-primary" onclick="startSender()">شروع ضبط و ارسال</button>
+      <button id="btnStopSend" class="btn btn-danger hidden" onclick="stopSender()">توقف ارسال</button>
+
+      <div class="stats">
+        <div class="stat-row"><span>وضعیت:</span> <span id="sStatus" class="badge b-warn">آماده</span></div>
+        <div class="stat-row"><span>تکه‌های ضبط‌شده:</span> <span id="sSeq">0</span></div>
+        <div class="stat-row"><span>صف انتظار ارسال (آفلاین):</span> <span id="sQueue">0 تکه (0 ثانیه)</span></div>
+        <div style="font-size:0.8rem; color:var(--muted); margin-top:6px;">سطح صدای میکروفون:</div>
+        <div class="meter-wrap"><div id="micMeter" class="meter-fill"></div></div>
+      </div>
+    </div>
+
+    <!-- پنل گیرنده -->
+    <div id="receiverPanel" class="hidden">
+      <div class="field">
+        <label for="delaySec">میزان تأخیر و بافر اطمینان (ثانیه - n)</label>
+        <input id="delaySec" type="number" min="4" max="300" value="20" />
+      </div>
+
+      <button id="btnStartRecv" class="btn btn-primary" onclick="startReceiver()">اتصال و شروع پخش</button>
+      <button id="btnStopRecv" class="btn btn-danger hidden" onclick="stopReceiver()">قطع پخش</button>
+
+      <div class="stats">
+        <div class="stat-row"><span>وضعیت:</span> <span id="rStatus" class="badge b-warn">متوقف</span></div>
+        <div class="stat-row"><span>موجودی بافر فعلی:</span> <span id="rBuffer">0 ثانیه</span></div>
+        <div class="stat-row"><span>تکه در حال پخش:</span> <span id="rPlaying">-</span></div>
+        <div class="stat-row"><span>آخرین تکه دانلودشده:</span> <span id="rFetched">-</span></div>
+        <div style="font-size:0.8rem; color:var(--muted); margin-top:6px;">پرشدگی بافر نسبت به n:</div>
+        <div class="meter-wrap"><div id="bufMeter" class="meter-fill" style="background:var(--accent)"></div></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+// ==========================================
+// تنظیمات ثابت فضای ابری آروان
+// ==========================================
+const S3_BUCKET = 'etekafhamedan';
+const S3_ACCESS_KEY = '32f6894b-e411-4658-a91f-4598f8cfa677';
+const S3_SECRET_KEY = 'e3d0db365d9b6b098ec550da15fdb8623e910d3d9f584183b1148ccc2b010b02';
+const S3_REGION = 'us-east-1';
+
+const TARGET_SR = 8000;
+const CHUNK_SEC = 2.0;
+const CHUNK_SAMPLES = TARGET_SR * CHUNK_SEC; // 16000 بایت در هر تکه
+
+function getEndpoint() {
+  return document.getElementById('endpointSelect').value;
+}
+
+// ==========================================
+// امضای خودکار AWS Signature V4 (بدون نیاز به کتابخانه خارجی)
+// ==========================================
+const textEncoder = new TextEncoder();
+
+function toHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function sha256Hex(data) {
+  const bytes = typeof data === 'string' ? textEncoder.encode(data) : data;
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return toHex(hash);
+}
+
+async function hmacSha256(keyData, message) {
+  const rawKey = typeof keyData === 'string' ? textEncoder.encode(keyData) : keyData;
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw', rawKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+  );
+  return await crypto.subtle.sign('HMAC', cryptoKey, textEncoder.encode(message));
+}
+
+async function s3Request(method, objectKey, body = null, contentType = null, timeoutMs = 20000) {
+  const endpoint = getEndpoint();
+  const urlObj = new URL(`${endpoint}/${S3_BUCKET}/${objectKey}`);
+  const host = urlObj.host;
+  const canonicalUri = urlObj.pathname;
+
+  const now = new Date();
+  const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
+  const dateStamp = amzDate.slice(0, 8);
+
+  const payloadBytes = body === null
+    ? new Uint8Array(0)
+    : (typeof body === 'string' ? textEncoder.encode(body) : body);
+  const payloadHash = await sha256Hex(payloadBytes);
+
+  const canonicalHeaders =
+    `host:${host}\n` +
+    `x-amz-content-sha256:${payloadHash}\n` +
+    `x-amz-date:${amzDate}\n`;
+  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    '',
+    canonicalHeaders,
+    signedHeaders,
+    payloadHash
+  ].join('\n');
+
+  const credentialScope = `${dateStamp}/${S3_REGION}/s3/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    credentialScope,
+    await sha256Hex(canonicalRequest)
+  ].join('\n');
+
+  const kDate = await hmacSha256('AWS4' + S3_SECRET_KEY, dateStamp);
+  const kRegion = await hmacSha256(kDate, S3_REGION);
+  const kService = await hmacSha256(kRegion, 's3');
+  const kSigning = await hmacSha256(kService, 'aws4_request');
+  const signature = toHex(await hmacSha256(kSigning, stringToSign));
+
+  const headers = {
+    'x-amz-date': amzDate,
+    'x-amz-content-sha256': payloadHash,
+    'Authorization': `AWS4-HMAC-SHA256 Credential=${S3_ACCESS_KEY}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`
+  };
+  if (contentType) headers['Content-Type'] = contentType;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(urlObj.toString(), {
+      method,
+      headers,
+      body: method === 'PUT' ? payloadBytes : undefined,
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    clearTimeout(timer);
+    return res;
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
+// ==========================================
+// کدک G.711 u-law (سبک و سازگار با تمام مرورگرها)
+// ==========================================
+const MULAW_BIAS = 132;
+const MULAW_CLIP = 32635;
+const MULAW_DECODE_TABLE = new Float32Array(256);
+
+(function initMuLawTable() {
+  for (let i = 0; i < 256; i++) {
+    const u = (~i) & 0xFF;
+    const sign = (u & 0x80) ? -1 : 1;
+    const exp = (u >> 4) & 0x07;
+    const mant = u & 0x0F;
+    let sample = ((mant << 3) + MULAW_BIAS) << exp;
+    sample -= MULAW_BIAS;
+    MULAW_DECODE_TABLE[i] = (sign * sample) / 32768.0;
+  }
+})();
+
+function encodeMuLawSample(floatVal) {
+  let pcm = Math.max(-1, Math.min(1, floatVal)) * 32767;
+  const sign = pcm < 0 ? 0x80 : 0x00;
+  if (pcm < 0) pcm = -pcm;
+  if (pcm > MULAW_CLIP) pcm = MULAW_CLIP;
+  pcm = Math.floor(pcm) + MULAW_BIAS;
+
+  let exp = 7;
+  for (let mask = 0x4000; (pcm & mask) === 0 && exp > 0; exp--, mask >>= 1) {}
+  const mant = (pcm >> (exp + 3)) & 0x0F;
+  return (~(sign | (exp << 4) | mant)) & 0xFF;
+}
+
+function downsampleAndEncode(float32Input, inputRate) {
+  const ratio = inputRate / TARGET_SR;
+  const outLen = Math.floor(float32Input.length / ratio);
+  const out = new Uint8Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const idx = i * ratio;
+    const idxFloor = Math.floor(idx);
+    const idxCeil = Math.min(idxFloor + 1, float32Input.length - 1);
+    const frac = idx - idxFloor;
+    const sample = float32Input[idxFloor] * (1 - frac) + float32Input[idxCeil] * frac;
+    out[i] = encodeMuLawSample(sample);
+  }
+  return out;
+}
+
+// --- Wake Lock ---
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch (e) {}
+}
+function releaseWakeLock() {
+  if (wakeLock) { wakeLock.release(); wakeLock = null; }
+}
+
+// --- مدیریت تب‌ها ---
+function switchMode(mode) {
+  document.getElementById('tabSender').classList.toggle('active', mode === 'sender');
+  document.getElementById('tabReceiver').classList.toggle('active', mode === 'receiver');
+  document.getElementById('senderPanel').classList.toggle('hidden', mode !== 'sender');
+  document.getElementById('receiverPanel').classList.toggle('hidden', mode !== 'receiver');
+}
+
+function setBadge(elId, text, cls) {
+  const el = document.getElementById(elId);
+  el.textContent = text;
+  el.className = 'badge ' + cls;
+}
+
+// ==========================================
+// منطق فرستنده (Sender)
+// ==========================================
+let sRunning = false;
+let sAudioCtx = null;
+let sStream = null;
+let sProcessor = null;
+let sSeq = 0;
+let sSessionId = '';
+let sAccBuffer = [];
+let sAccLength = 0;
+let sUploadQueue = [];
+let sUploading = false;
+
+async function startSender() {
+  const room = document.getElementById('roomId').value.trim();
+  if (!room) return alert('کد اتاق را وارد کنید.');
+
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    sAudioCtx = new AudioCtx();
+    await sAudioCtx.resume();
+
+    setBadge('sStatus', 'در حال اتصال به آروان...', 'b-warn');
+    sSessionId = Date.now().toString();
+
+    // تست اولیه اتصال و ساخت فایل وضعیت اتاق
+    const initMeta = JSON.stringify({
+      sessionId: sSessionId,
+      latestSeq: -1,
+      updatedAt: Date.now(),
+      sampleRate: TARGET_SR,
+      chunkSec: CHUNK_SEC
+    });
+    const initRes = await s3Request('PUT', `rooms/${encodeURIComponent(room)}/meta.json`, initMeta, 'application/json', 20000);
+    if (!initRes.ok) throw new Error(`HTTP ${initRes.status} (بررسی CORS یا منطقه صندوقچه)`);
+
+    sStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true }
+    });
+
+    const source = sAudioCtx.createMediaStreamSource(sStream);
+    sProcessor = sAudioCtx.createScriptProcessor(4096, 1, 1);
+
+    sSeq = 0;
+    sAccBuffer = [];
+    sAccLength = 0;
+    sUploadQueue = [];
+    sRunning = true;
+
+    sProcessor.onaudioprocess = (e) => {
+      if (!sRunning) return;
+      const input = e.inputBuffer.getChannelData(0);
+
+      let peak = 0;
+      for (let i = 0; i < input.length; i++) {
+        const a = Math.abs(input[i]);
+        if (a > peak) peak = a;
+      }
+      document.getElementById('micMeter').style.width = Math.min(100, peak * 180) + '%';
+
+      const encoded = downsampleAndEncode(input, sAudioCtx.sampleRate);
+      sAccBuffer.push(encoded);
+      sAccLength += encoded.length;
+
+      if (sAccLength >= CHUNK_SAMPLES) {
+        const merged = new Uint8Array(sAccLength);
+        let offset = 0;
+        for (const part of sAccBuffer) {
+          merged.set(part, offset);
+          offset += part.length;
+        }
+        const chunkData = merged.slice(0, CHUNK_SAMPLES);
+        const leftover = merged.slice(CHUNK_SAMPLES);
+        sAccBuffer = leftover.length ? [leftover] : [];
+        sAccLength = leftover.length;
+
+        sUploadQueue.push({ seq: sSeq++, data: chunkData });
+        document.getElementById('sSeq').textContent = sSeq;
+        updateSenderQueueUI();
+        processUploadQueue(room);
+      }
+    };
+
+    source.connect(sProcessor);
+    sProcessor.connect(sAudioCtx.destination);
+
+    await requestWakeLock();
+    document.getElementById('btnStartSend').classList.add('hidden');
+    document.getElementById('btnStopSend').classList.remove('hidden');
+    setBadge('sStatus', 'متصل به آروان - در حال ارسال', 'b-ok');
+  } catch (err) {
+    if (sAudioCtx) { sAudioCtx.close(); sAudioCtx = null; }
+    const msg = err.name === 'AbortError' ? 'زمان اتصال تمام شد (Timeout)' : err.message;
+    setBadge('sStatus', 'خطا: ' + msg, 'b-err');
+    alert('خطا در شروع فرستنده: ' + msg);
+  }
+}
+
+function updateSenderQueueUI() {
+  const len = sUploadQueue.length;
+  document.getElementById('sQueue').textContent = `${len} تکه (${(len * CHUNK_SEC).toFixed(0)} ثانیه)`;
+}
+
+async function processUploadQueue(room) {
+  if (sUploading) return;
+  sUploading = true;
+
+  while (sUploadQueue.length > 0 && (sRunning || sUploadQueue.length > 0)) {
+    const item = sUploadQueue[0];
+    try {
+      const chunkKey = `rooms/${encodeURIComponent(room)}/${sSessionId}/${item.seq}.bin`;
+      const res = await s3Request('PUT', chunkKey, item.data, 'application/octet-stream', 20000);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+
+      // به‌روزرسانی meta.json برای اطلاع گیرنده
+      const meta = JSON.stringify({
+        sessionId: sSessionId,
+        latestSeq: item.seq,
+        updatedAt: Date.now(),
+        sampleRate: TARGET_SR,
+        chunkSec: CHUNK_SEC
+      });
+      await s3Request('PUT', `rooms/${encodeURIComponent(room)}/meta.json`, meta, 'application/json', 10000);
+
+      sUploadQueue.shift();
+      updateSenderQueueUI();
+      if (sRunning) setBadge('sStatus', 'متصل به آروان - در حال ارسال', 'b-ok');
+    } catch (e) {
+      const errMsg = e.name === 'AbortError' ? 'زمان ارسال تمام شد (Timeout)' : e.message;
+      setBadge('sStatus', 'خطا: ' + errMsg, 'b-err');
+      await new Promise(r => setTimeout(r, 1500));
+      if (!sRunning && sUploadQueue.length > 150) break;
+    }
+  }
+  sUploading = false;
+}
+
+function stopSender() {
+  sRunning = false;
+  if (sProcessor) { sProcessor.disconnect(); sProcessor = null; }
+  if (sStream) { sStream.getTracks().forEach(t => t.stop()); sStream = null; }
+  if (sAudioCtx) { sAudioCtx.close(); sAudioCtx = null; }
+  releaseWakeLock();
+  document.getElementById('btnStartSend').classList.remove('hidden');
+  document.getElementById('btnStopSend').classList.add('hidden');
+  document.getElementById('micMeter').style.width = '0%';
+  setBadge('sStatus', 'متوقف شد', 'b-warn');
+}
+
+// ==========================================
+// منطق گیرنده (Receiver)
+// ==========================================
+let rRunning = false;
+let rAudioCtx = null;
+let rBufferMap = new Map();
+let rSessionId = '';
+let rNextFetchSeq = 0;
+let rNextPlaySeq = 0;
+let rTargetDelaySec = 20;
+let rIsPlaying = false;
+let rNextPlayTime = 0;
+let rSchedulerTimer = null;
+
+async function startReceiver() {
+  const room = document.getElementById('roomId').value.trim();
+  rTargetDelaySec = Math.max(4, Number(document.getElementById('delaySec').value) || 20);
+  if (!room) return alert('کد اتاق را وارد کنید.');
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  rAudioCtx = new AudioCtx();
+  await rAudioCtx.resume();
+
+  rRunning = true;
+  rIsPlaying = false;
+  rBufferMap.clear();
+  rNextPlayTime = 0;
+
+  await requestWakeLock();
+  document.getElementById('btnStartRecv').classList.add('hidden');
+  document.getElementById('btnStopRecv').classList.remove('hidden');
+  setBadge('rStatus', 'در حال اتصال به آروان...', 'b-warn');
+
+  // صبر تا فرستنده اولین تکه را آپلود کند
+  let meta = null;
+  while (rRunning) {
+    try {
+      const res = await s3Request('GET', `rooms/${encodeURIComponent(room)}/meta.json`, null, null, 15000);
+      if (res.ok) {
+        meta = await res.json();
+        if (meta && meta.latestSeq >= 0) break;
+      }
+      setBadge('rStatus', 'در انتظار شروع فرستنده...', 'b-warn');
+    } catch (e) {
+      setBadge('rStatus', 'خطا در اتصال به آروان...', 'b-err');
+    }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  if (!rRunning) return;
+
+  rSessionId = meta.sessionId;
+  const delayChunks = Math.ceil(rTargetDelaySec / CHUNK_SEC);
+  const startSeq = Math.max(0, meta.latestSeq - delayChunks + 1);
+  rNextFetchSeq = startSeq;
+  rNextPlaySeq = startSeq;
+
+  setBadge('rStatus', `در حال پر کردن بافر (${rTargetDelaySec} ثانیه)...`, 'b-warn');
+  fetchLoop(room);
+  rSchedulerTimer = setInterval(playbackTick, 400);
+}
+
+async function fetchLoop(room) {
+  let missCount = 0;
+  while (rRunning) {
+    try {
+      const chunkKey = `rooms/${encodeURIComponent(room)}/${rSessionId}/${rNextFetchSeq}.bin`;
+      const res = await s3Request('GET', chunkKey, null, null, 20000);
+      if (res.ok) {
+        missCount = 0;
+        const arrBuf = await res.arrayBuffer();
+        rBufferMap.set(rNextFetchSeq, new Uint8Array(arrBuf));
+        document.getElementById('rFetched').textContent = rNextFetchSeq;
+        rNextFetchSeq++;
+        updateReceiverUI();
+        continue;
+      }
+      // اگر تکه جدید آماده نبود، هر چند بار چک کن که آیا فرستنده نشست جدیدی شروع کرده یا نه
+      missCount++;
+      if (missCount >= 6) {
+        missCount = 0;
+        const mRes = await s3Request('GET', `rooms/${encodeURIComponent(room)}/meta.json`, null, null, 10000);
+        if (mRes.ok) {
+          const m = await mRes.json();
+          if (m.sessionId !== rSessionId && m.latestSeq >= 0) {
+            rSessionId = m.sessionId;
+            rBufferMap.clear();
+            rIsPlaying = false;
+            rNextFetchSeq = 0;
+            rNextPlaySeq = 0;
+            continue;
+          }
+        }
+      }
+      await new Promise(r => setTimeout(r, 600));
+    } catch (e) {
+      setBadge('rStatus', 'قطعی اینترنت (پخش از بافر)', 'b-warn');
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+}
+
+function playbackTick() {
+  if (!rRunning || !rAudioCtx) return;
+
+  const queuedSeconds = rBufferMap.size * CHUNK_SEC;
+  const scheduledAhead = rIsPlaying ? Math.max(0, rNextPlayTime - rAudioCtx.currentTime) : 0;
+  const totalBufferedSec = queuedSeconds + scheduledAhead;
+
+  updateReceiverUI(totalBufferedSec);
+
+  if (!rIsPlaying) {
+    if (queuedSeconds >= rTargetDelaySec) {
+      rIsPlaying = true;
+      rNextPlayTime = rAudioCtx.currentTime + 0.15;
+      setBadge('rStatus', 'در حال پخش زنده', 'b-ok');
+    } else {
+      setBadge('rStatus', `در حال بافر (${queuedSeconds.toFixed(0)} از ${rTargetDelaySec} ثانیه)`, 'b-warn');
+      return;
+    }
+  }
+
+  while (rBufferMap.has(rNextPlaySeq) && (rNextPlayTime - rAudioCtx.currentTime) < 6.0) {
+    const rawMuLaw = rBufferMap.get(rNextPlaySeq);
+    rBufferMap.delete(rNextPlaySeq);
+
+    const audioBuf = rAudioCtx.createBuffer(1, rawMuLaw.length, TARGET_SR);
+    const channelData = audioBuf.getChannelData(0);
+    for (let i = 0; i < rawMuLaw.length; i++) {
+      channelData[i] = MULAW_DECODE_TABLE[rawMuLaw[i]];
+    }
+
+    const src = rAudioCtx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(rAudioCtx.destination);
+
+    const now = rAudioCtx.currentTime;
+    if (rNextPlayTime < now + 0.05) {
+      rNextPlayTime = now + 0.05;
+    }
+    src.start(rNextPlayTime);
+    rNextPlayTime += audioBuf.duration;
+
+    document.getElementById('rPlaying').textContent = rNextPlaySeq;
+    rNextPlaySeq++;
+  }
+
+  if (rIsPlaying && rBufferMap.size === 0 && rAudioCtx.currentTime > rNextPlayTime + 0.2) {
+    rIsPlaying = false;
+    setBadge('rStatus', 'بافر خالی شد! در حال پر کردن مجدد...', 'b-err');
+  }
+}
+
+function updateReceiverUI(totalSec = rBufferMap.size * CHUNK_SEC) {
+  document.getElementById('rBuffer').textContent = `${totalSec.toFixed(1)} ثانیه`;
+  const pct = Math.min(100, (totalSec / rTargetDelaySec) * 100);
+  document.getElementById('bufMeter').style.width = pct + '%';
+}
+
+function stopReceiver() {
+  rRunning = false;
+  rIsPlaying = false;
+  if (rSchedulerTimer) { clearInterval(rSchedulerTimer); rSchedulerTimer = null; }
+  if (rAudioCtx) { rAudioCtx.close(); rAudioCtx = null; }
+  rBufferMap.clear();
+  releaseWakeLock();
+  document.getElementById('btnStartRecv').classList.remove('hidden');
+  document.getElementById('btnStopRecv').classList.add('hidden');
+  document.getElementById('bufMeter').style.width = '0%';
+  setBadge('rStatus', 'متوقف شد', 'b-warn');
+}
+</script>
+</body>
+</html>
